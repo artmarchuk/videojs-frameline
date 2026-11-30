@@ -252,4 +252,3 @@ The shared chunk that used to be `engine-*.js` (React DOM with 30 KB of `cn`) is
 | 25 Nov | Before 0.1.0: the handle before the media is ready (`step` waits and adds up, `grabFrame` stays silent), and CSS isolation (the reset above `base`, nothing inherited at the root, the unlayered guard, `host-css.js`, the computed-style snapshot, `css-scope.mjs`; the landing page's workarounds removed) (branch `before-publish`) | `b9e171b` |
 | 1 Dec | Landing analytics: Umami Cloud, cookie-free, the landing page only, after the player; `analytics.js` (branch `landing-analytics`) | |
 | 1 Dec | The Viewer opens frame links with the shared reader and no pro code; a tier or layout change keeps the playhead (branch `viewer-frame-links`) | `415dba5` |
-
