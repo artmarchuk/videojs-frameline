@@ -14,6 +14,7 @@ import { formatTimecode, framesFromSeconds } from '@/pro/timecode';
 
 import { DemoVideo, useDemoMarkers } from '../frame/demo-video';
 import { MEDIA, posterUrl, stagedSeconds } from '../frame/media';
+import { loadAnalytics, track, withinBucket } from './analytics';
 import { FLAG_NAMES, overrides, readQuery, snippet, tierConfig, writeQuery, type FlagName, type PageConfig } from './config';
 
 reloadOnStaleChunk();
@@ -80,7 +81,11 @@ function setConfigureOpen(open: boolean) {
   configure.toggleAttribute('data-open', open);
 }
 // Wired once, here: inside `render` every configuration change added another listener, and two of them cancel out.
-configureToggle.addEventListener('click', () => setConfigureOpen(configureToggle.getAttribute('aria-expanded') !== 'true'));
+configureToggle.addEventListener('click', () => {
+  const open = configureToggle.getAttribute('aria-expanded') !== 'true';
+  setConfigureOpen(open);
+  if (open) track('configure-open');
+});
 // The skip link lands on the button, which is a better place for the keyboard than a closed section.
 $('.skip').addEventListener('click', (event) => {
   event.preventDefault();
@@ -131,7 +136,10 @@ function holdInPlace(control: HTMLElement, change: () => void) {
 
 form.addEventListener('change', (event) => {
   const input = event.target as HTMLInputElement;
-  if (input.name === 'tier') holdInPlace(input, () => setConfig(tierConfig(input.value === 'viewer' ? 'viewer' : 'studio')));
+  if (input.name === 'tier') {
+    holdInPlace(input, () => setConfig(tierConfig(input.value === 'viewer' ? 'viewer' : 'studio')));
+    track('tier', { tier: config.tier });
+  }
   else if (input.name === 'layout') holdInPlace(input, () => setConfig({ ...config, layout: input.value === 'overlay' ? 'overlay' : 'dock' }));
   else if ((FLAG_NAMES as readonly string[]).includes(input.name)) setConfig({ ...config, flags: { ...config.flags, [input.name]: input.checked } });
 });
@@ -165,12 +173,87 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 $('#copy').addEventListener('click', () => {
+  track('snippet-copy');
   void copyText(snippetElement.textContent ?? '').then((ok) => {
     copyStatus.textContent = ok ? 'Copied' : 'Could not copy. Select the text instead.';
     window.clearTimeout(copyTimer);
     copyTimer = window.setTimeout(() => (copyStatus.textContent = ''), 2500);
   });
 });
+
+/* ---------- Analytics: what the visitor does with the player (analytics.ts has the setup) ---------- */
+
+/** A skin event this soon after the visitor's own input on the player is taken as the visitor's. */
+const INPUT_MS = 2000;
+/** A "Show me" task runs for up to this long; what the player reports meanwhile is the page's doing. */
+const SHOW_ME_MS = 3000;
+let inputAt = -Infinity;
+let showMeAt = -Infinity;
+/** A pointer that went down on the player and is still down: a drag of a handle or the playhead. */
+let held = false;
+
+const onPlayer = (event: Event) => event.isTrusted && event.target instanceof Node && $('#player').contains(event.target);
+document.addEventListener('pointerdown', (event) => {
+  if (!onPlayer(event)) return;
+  held = true;
+  inputAt = performance.now();
+}, true);
+for (const name of ['pointerup', 'pointercancel'] as const) {
+  document.addEventListener(name, () => {
+    if (!held) return;
+    held = false;
+    inputAt = performance.now();
+  }, true);
+}
+for (const name of ['keydown', 'wheel'] as const) {
+  document.addEventListener(name, (event) => {
+    if (onPlayer(event)) inputAt = performance.now();
+  }, { capture: true, passive: true });
+}
+
+type Tool = 'range' | 'guides' | 'zoom' | 'grab' | 'copy-link' | 'play';
+const toolsUsed = new Set<Tool>();
+
+/**
+ * Reports the first time the visitor uses a Studio tool themselves. The staged state on load and everything a
+ * "Show me" does are the page's own, and stay out. No `step`: the skin reports frame changes, not what caused them,
+ * so a step cannot be told from a scrub or from playback.
+ */
+function used(tool: Tool) {
+  const now = performance.now();
+  if (staging || toolsUsed.has(tool) || now - showMeAt < SHOW_ME_MS) return;
+  if (!held && now - inputAt > INPUT_MS) return;
+  toolsUsed.add(tool);
+  track('tool-used', { tool, within: withinBucket(now / 1000) });
+}
+
+// Media events don't bubble; the listener catches `play` on the way down, as the video element can be replaced.
+document.addEventListener('play', (event) => {
+  if (event.target instanceof HTMLVideoElement && event.target.closest('#player')) used('play');
+}, true);
+
+/** Where each GitHub link is on the page, in the order they are looked for. */
+const GITHUB_PLACES = [['header', 'header'], ['.try-it', 'hero'], ['#host', 'host'], ['footer', 'footer']] as const;
+const onLink = (event: MouseEvent) => {
+  const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="https://github.com/"]') : null;
+  if (!link || (event.type === 'auxclick' && event.button !== 1)) return;
+  const href = link.getAttribute('href') ?? '';
+  if (href.endsWith('/FEATURES.md')) return track('features-link');
+  const place = href.endsWith('#readme') ? 'readme' : GITHUB_PLACES.find(([selector]) => link.closest(selector))?.[1];
+  if (place) track('github', { place });
+};
+document.addEventListener('click', onLink);
+document.addEventListener('auxclick', onLink);
+
+// The Why section: half of it on screen, once.
+if ('IntersectionObserver' in window) {
+  const why = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.intersectionRatio >= 0.5)) return;
+    why.disconnect();
+    track('why-seen');
+  }, { threshold: 0.5 });
+  why.observe($('#why'));
+}
 
 /* ---------- Event log ---------- */
 
@@ -206,21 +289,32 @@ $('#log-clear').addEventListener('click', () => {
 
 // The skin's events are callback props. `onFrameChange` fires on every frame and is left out of the log.
 const handlers = {
-  onRangeChange: (range: FramelineRange) =>
-    logEvent('onRangeChange', `in ${range.in === null ? 'not set' : seconds(range.in)} · out ${range.out === null ? 'not set' : seconds(range.out)}`),
-  onGuidesChange: (view: FramelineEffectiveGuides) =>
+  onRangeChange: (range: FramelineRange) =>  {
+    logEvent('onRangeChange', `in ${range.in === null ? 'not set' : seconds(range.in)} · out ${range.out === null ? 'not set' : seconds(range.out)}`);
+    used('range');
+  },
+  onGuidesChange: (view: FramelineEffectiveGuides) => {
     logEvent(
       'onGuidesChange',
       [view.guides.length ? `guides ${view.guides.join(', ')}` : '', view.crop ? `crop ${view.crop}` : '', view.zones ? `zones ${view.zones}` : ''].filter(Boolean).join(' · ') ||
         'nothing drawn'
-    ),
+    );
+    used('guides');
+  },
   onMarkerSelect: (marker: FramelineMarker) => logEvent('onMarkerSelect', `"${marker.label}" at ${seconds(marker.time)}`),
   onFrameGrab: (info: FramelineFrameGrabInfo) => {
     logEvent('onFrameGrab', `frame ${info.frame} · ${info.width}×${info.height} · ${info.target === 'file' ? info.fileName : 'clipboard'}`);
     grabbed?.();
+    used('grab');
   },
-  onCopyLink: (info: FramelineCopyLinkInfo) => logEvent('onCopyLink', `frame ${info.frame} · ${info.url.slice(info.url.indexOf('#'))}`),
-  onZoomChange: (level: FramelineZoomLevel) => logEvent('onZoomChange', level === 'fit' ? 'fit' : `${level}%`),
+  onCopyLink: (info: FramelineCopyLinkInfo) => {
+    logEvent('onCopyLink', `frame ${info.frame} · ${info.url.slice(info.url.indexOf('#'))}`);
+    used('copy-link');
+  },
+  onZoomChange: (level: FramelineZoomLevel) => {
+    logEvent('onZoomChange', level === 'fit' ? 'fit' : `${level}%`);
+    used('zoom');
+  },
 };
 
 /* ---------- Try this ---------- */
@@ -361,6 +455,9 @@ for (const item of taskItems) {
     timers = [];
     grabbed = null;
     if (!task) return;
+    showMeAt = performance.now();
+    const name = item.dataset.task ?? item.dataset.cue ?? '';
+    track('show-me', { task: name, from: item.dataset.task ? 'feature' : 'cue' });
     if (!handle || !media) return void say('The Studio tools are still loading. Try again in a moment.');
     if (!(media.duration > 0)) return void say('The video has not loaded yet. Try again in a moment.');
 
@@ -452,7 +549,36 @@ function stage() {
 function setApi(handle: FramelineApi | null) {
   api.current = handle;
   if (handle) stage();
+  whenReady();
 }
+
+/* ---------- Analytics: the script, after the player ---------- */
+
+/** If the player never gets ready (the video fails to load), the visit is still counted, this long after load. */
+const ANALYTICS_LATEST_MS = 20_000;
+let analyticsDue = false;
+
+/** The player is ready: its video has a duration and, in Studio, the Studio code has arrived (and staged it). */
+const playerReady = () => (video()?.duration ?? 0) > 0 && (config.tier === 'viewer' || api.current !== null);
+
+/** Asks for Umami's script on the first idle moment after the page has loaded. Once. */
+function scheduleAnalytics() {
+  if (analyticsDue) return;
+  analyticsDue = true;
+  document.removeEventListener('loadedmetadata', whenReady, true);
+  document.removeEventListener('durationchange', whenReady, true);
+  // Safari has no requestIdleCallback at the browser floor.
+  const idle = () => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(loadAnalytics, { timeout: 2000 }) : window.setTimeout(loadAnalytics, 200));
+  if (document.readyState === 'complete') idle();
+  else window.addEventListener('load', idle, { once: true });
+}
+
+function whenReady() {
+  if (playerReady()) scheduleAnalytics();
+}
+document.addEventListener('loadedmetadata', whenReady, true);
+document.addEventListener('durationchange', whenReady, true);
+window.addEventListener('load', () => window.setTimeout(scheduleAnalytics, ANALYTICS_LATEST_MS), { once: true });
 
 /* ---------- The player ---------- */
 
