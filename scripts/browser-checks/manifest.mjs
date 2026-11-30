@@ -99,6 +99,12 @@ export default [
     timeout: 300,
   },
   {
+    // The Viewer opens frame links, with no pro code, and a switch to Studio keeps the playhead.
+    name: 'viewer-link-open',
+    runs: [wide(`${VIEWER}&media=cosmicDawn`)],
+    timeout: 400,
+  },
+  {
     // The handle's methods called before the player is ready: 7 cases at 3 moments, a page load each.
     name: 'api-before-ready',
     runs: [wide(STUDIO)],

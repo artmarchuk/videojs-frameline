@@ -61,6 +61,8 @@ export interface ProRuntimeProps extends ProCallbacks {
   dropFrame?: boolean | undefined;
   markers?: readonly FramelineMarker[] | undefined;
   linkUrl?: FramelineLinkUrl | undefined;
+  /** Set once the player has read the page's frame link, in either tier, so a tier change never reads it again. */
+  linkRead?: { current: boolean } | undefined;
   onCopyLink?: ((info: FramelineCopyLinkInfo) => void) | undefined;
   onFrameGrab?: ((info: FramelineFrameGrabInfo) => void) | undefined;
   apiRef?: Ref<FramelineApi> | undefined;
@@ -91,6 +93,7 @@ export default function ProRuntime({
   dropFrame = false,
   markers = NO_MARKERS,
   linkUrl,
+  linkRead,
   onCopyLink,
   onFrameGrab,
   apiRef,
@@ -191,6 +194,7 @@ export default function ProRuntime({
               video={video}
               anchor={anchor}
               linkUrl={linkUrl}
+              linkRead={linkRead}
               onCopyLink={onCopyLink}
               onFrameGrab={onFrameGrab}
               apiRef={apiRef}

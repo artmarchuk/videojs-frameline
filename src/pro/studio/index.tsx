@@ -42,6 +42,8 @@ export interface StudioLayerProps {
   /** An element inside the player, used to find and measure the player container. */
   anchor: RefObject<HTMLElement | null>;
   linkUrl?: FramelineLinkUrl | undefined;
+  /** Whether the player has read the page's frame link already; see `StudioOptions.linkRead`. */
+  linkRead?: { current: boolean } | undefined;
   onCopyLink?: ((info: FramelineCopyLinkInfo) => void) | undefined;
   onFrameGrab?: ((info: FramelineFrameGrabInfo) => void) | undefined;
   /** The host's handle on the Studio tools. */
@@ -146,11 +148,11 @@ function useCopyLink(controller: StudioController, anchor: RefObject<HTMLElement
   return { copied, copy };
 }
 
-function Studio({ features, fps, startFrames, dropFrame, markers, video, anchor, linkUrl, onCopyLink, onFrameGrab, apiRef }: StudioLayerProps) {
+function Studio({ features, fps, startFrames, dropFrame, markers, video, anchor, linkUrl, linkRead, onCopyLink, onFrameGrab, apiRef }: StudioLayerProps) {
   const announce = useAnnounce();
   const chapters = useChapters(video);
   const cuts = useCuts(chapters, features.cuts ? markers : NO_MARKERS, fps);
-  const controller = useStudioController({ video, fps, startFrames, dropFrame, cuts, announce, linkUrl, onCopyLink, onFrameGrab });
+  const controller = useStudioController({ video, fps, startFrames, dropFrame, cuts, announce, linkUrl, onCopyLink, onFrameGrab, linkRead });
   const paused = usePlayer(selectPlayback)?.paused ?? true;
   const arrangement = useDockArrangement(anchor);
   const narrow = arrangement !== 'wide';
