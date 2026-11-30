@@ -92,10 +92,13 @@ out.proChunks = requested;
 checks.noProChunk = requested.length === 0;
 
 // The tier switch: the monitor page's own Tier buttons.
-const toStudio = async () => {
+const toStudio = async (timecode) => {
   await page.click('.monitor-switch[aria-label="Tier"] button:has-text("Studio")');
   await page.waitForSelector('[data-pro-timecode]', { timeout: 20000 });
   await page.waitForFunction(() => document.querySelector('video')?.duration > 0, null, { timeout: 30000 });
+  // The new media element gets the playhead once it has its metadata; then long enough for a second reading of the
+  // link, if there were one, to move it.
+  await page.waitForFunction((tc) => document.querySelector('[data-pro-timecode]')?.textContent.includes(tc), timecode, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(1500);
   return page.evaluate(() => {
     const video = document.querySelector('video');
@@ -112,7 +115,7 @@ const open = async () => {
 };
 
 await open();
-const kept = await toStudio();
+const kept = await toStudio(link.timecode);
 checks['switch: kept'] = kept.tier === 'studio' && kept.field === link.timecode && Math.floor(kept.time * FPS + 0.01) === link.frame && kept.paused;
 out['switch: kept'] = kept;
 
@@ -121,7 +124,7 @@ const moved = { frame: 30 * FPS + 15, timecode: '00:00:30:15' };
 await page.evaluate((time) => { document.querySelector('video').currentTime = time; }, middle(moved.frame));
 await settled(moved.frame);
 await page.waitForTimeout(700);
-const stayed = await toStudio();
+const stayed = await toStudio(moved.timecode);
 checks['switch: not read twice'] = stayed.tier === 'studio' && stayed.field === moved.timecode && Math.floor(stayed.time * FPS + 0.01) === moved.frame && stayed.paused;
 out['switch: not read twice'] = stayed;
 

@@ -387,7 +387,7 @@ https://example.com/review/42#t=62.104&tc=00:01:02:02
 
 `t` is the position in seconds as [Media Fragments](https://www.w3.org/TR/media-frags/) defines it (the middle of the frame, to the millisecond), so any tool that reads media fragments opens the right second. `tc` is the timecode on screen, with `startTimecode` applied and `;` before the frames in drop-frame, so Frameline opens the exact frame. The button shows a check for a moment and the copy is announced with the timecode; `onCopyLink` reports it. `copyLink: false` removes the button and the key.
 
-A page opened with a link seeks to that frame, paused, also when the host autoplays: a `play()` that isn't the user's is paused again until half a second after that seek has landed (a later one plays as usual). With `preload="none"`, pressing Play plays from the linked frame. It reads, in this order, and takes the first value that falls inside the media:
+Both tiers open links. A page opened with a link seeks to that frame, paused, also when the host autoplays: a `play()` that isn't the user's is paused again until half a second after that seek has landed (a later one plays as usual). With `preload="none"`, pressing Play plays from the linked frame. The player reads the page's hash with its own `fps`, `startTimecode` and `dropFrame`, in this order, and takes the first value that falls inside the media:
 
 1. `tc`, a timecode (`;` or `.` before the frames means drop-frame);
 2. `t` holding a timecode, `#t=00:01:02:02`: links copied before `tc` existed keep opening;
@@ -395,6 +395,10 @@ A page opened with a link seeks to that frame, paused, also when the host autopl
 4. `t` in the shorthand video platforms use: `90s`, `1m42s`, `1h2m3s`.
 
 A range (`t=10,20`) opens on its start. When `tc` and `t` disagree by more than a frame, `tc` wins and a development build logs a warning (usually a wrong `fps` or start offset). Anything it can't read is ignored. The fragment never reaches the server, so a link preview in a chat tool can't show the exact frame.
+
+Studio lands on the frame and shows its timecode. The Viewer has no frame clock and no timecode field, and loads no Studio code to open a link: it seeks to the middle of the frame, `(frame + 0.5) / rate` at the exact rate (30000/1001 for 29.97), which is inside the frame, and its time display shows that position. So a reviewer can copy a link in Studio and a client can open it in a Viewer page, as long as both players have the same `fps` and `startTimecode`. The Viewer copies no links unless the host turns `copyLink` on over it.
+
+A link is read once per player, by the tier that is on screen when the media is ready. A later change of `tier` or `layout` keeps the playhead where it is, playing or paused: it does not go back to the link, and it does not start again from 0.
 
 #### `linkUrl`: the host owns the link
 
@@ -507,15 +511,15 @@ The skin also publishes `--fl-picture-x`, `-y`, `-w`, `-h` (the picture's rectan
 
 ### Weight
 
-Measured by `npm run check:consumer` on 25 Nov 2026 with Video.js 10.6.0: a Vite 8 production build of a React app, the same Mux stream on each page, and everything the page's scripts and stylesheets weigh before the first frame plays (Chromium's network log; gzip -9).
+Measured by `npm run check:consumer` on 1 Dec 2026 with Video.js 10.6.0: a Vite 8 production build of a React app, the same Mux stream on each page, and everything the page's scripts and stylesheets weigh before the first frame plays (Chromium's network log; gzip -9).
 
 | Page | JS | CSS | Total gzip |
 | --- | --- | --- | --- |
 | Video.js's Default video skin (`VideoSkin`, `@videojs/react/video/skin.css`) | 4 files, 341,762 B gzip | 1 file, 10,691 B gzip | 352,453 B |
-| Frameline, `tier="viewer"` | 5 files, 344,422 B gzip | 1 file, 7,744 B gzip | 352,166 B |
-| Frameline, `tier="studio"` | 7 files, 377,322 B gzip | 2 files, 12,699 B gzip | 390,021 B |
+| Frameline, `tier="viewer"` | 5 files, 346,818 B gzip | 1 file, 7,744 B gzip | 354,562 B |
+| Frameline, `tier="studio"` | 7 files, 378,379 B gzip | 2 files, 12,699 B gzip | 391,078 B |
 
-The Viewer is 287 bytes gzip lighter than the stock skin, 0.1%: about the same weight. Most of every page is the same in all three: hls.js, React DOM and Video.js itself. The Viewer requests none of the Studio code or CSS; Studio adds 37,855 bytes gzip on top of the Viewer, loaded when a Studio feature is on.
+The Viewer is 2,109 bytes gzip heavier than the stock skin, 0.6%: about the same weight. Most of every page is the same in all three: hls.js, React DOM and Video.js itself. The Viewer requests none of the Studio code or CSS; Studio adds 36,516 bytes gzip on top of the Viewer, loaded when a Studio feature is on. Opening frame links is 2,396 of the Viewer's bytes: the link reader, the timecode parser, the seek and the rules that keep the player paused on the frame. Studio uses the same code, so it left the Studio chunk.
 
 ### Browser support
 
