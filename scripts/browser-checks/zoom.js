@@ -11,6 +11,9 @@
 // Pages, windows and options for the runner (`npm run check:browsers`): manifest.mjs.
 const out = {};
 await page.evaluate(() => localStorage.setItem('frameline:v1', JSON.stringify({ v: 1, guides: ['title-safe', 'thirds'], crop: null, zones: null, timeDisplay: 'timecode' })));
+// The reload waits for the Studio code: a reload while its chunks are still loading aborts them, the site takes that
+// for a stale chunk and reloads itself (reload-on-stale-chunk.ts), and WebKit then reports this reload as interrupted.
+await page.waitForSelector('.media-skin[data-pro-ready]', { timeout: 20000 }).catch(() => {});
 await page.reload(); await page.waitForTimeout(3000);
 
 // Every PNG the skin makes goes through canvas.toBlob: record its size and a checksum of its pixels.

@@ -32,7 +32,9 @@ for (const linked of cases.filter((entry) => entry.hash.endsWith('t=10&tc=00:00:
 // With `foreignSeek` in the query: one seek to 0.1213 s, inside the first `seeking` that is not at the start. The
 // listener is on the document and catches the event on its way down, so it runs before the skin's own.
 await page.addInitScript(() => {
-  if (!new URLSearchParams(location.search).has('foreignSeek')) return;
+  const query = new URLSearchParams(location.search);
+  if (!query.has('foreignSeek') && !query.has('trace')) return;
+  const foreign = query.has('foreignSeek');
   const order = (window.__order = []);
   const note = (text) => order.push(`${Math.round(performance.now())} ms ${text}`);
   let done = false;
@@ -40,7 +42,7 @@ await page.addInitScript(() => {
     document.addEventListener(type, (event) => {
       const video = event.target;
       note(`${type} at ${video.currentTime.toFixed(4)}`);
-      if (type !== 'seeking' || done || video.currentTime < 1) return;
+      if (!foreign || type !== 'seeking' || done || video.currentTime < 1) return;
       done = true;
       video.currentTime = 0.1213;
       note('foreign seek to 0.1213');
@@ -105,12 +107,19 @@ const toStudio = async (timecode) => {
     return { field: document.querySelector('[data-pro-timecode]').textContent.trim().replace(/^≈/, '').slice(0, 11), time: video.currentTime, paused: video.paused, tier: document.querySelector('.media-skin').dataset.tier };
   });
 };
+// A seek has ended on the frame: its `seeked` is in the page's event log (`&trace=1`). `currentTime` alone is not
+// enough, it names the target from the moment a seek starts; and a seek made while the link's own is still running
+// is one the skin didn't make, which the link's frame wins against, by design.
+const landed = (frame) => page.waitForFunction(
+  (line) => window.__order?.some((entry) => entry.endsWith(line)),
+  `seeked at ${middle(frame).toFixed(4)}`, { timeout: 20000 },
+).catch(() => {});
 const link = { hash: '#t=62.104&tc=00:01:02:02', frame: 62 * FPS + 2, timecode: '00:01:02:02' };
 const open = async () => {
   await page.goto('about:blank');
-  await page.goto(base + link.hash);
+  await page.goto(`${base}&trace=1${link.hash}`);
   await page.waitForFunction(() => document.querySelector('video')?.duration > 0, null, { timeout: 30000 });
-  await settled(link.frame);
+  await landed(link.frame);
   await page.waitForTimeout(600);
 };
 
@@ -118,15 +127,17 @@ await open();
 const kept = await toStudio(link.timecode);
 checks['switch: kept'] = kept.tier === 'studio' && kept.field === link.timecode && Math.floor(kept.time * FPS + 0.01) === link.frame && kept.paused;
 out['switch: kept'] = kept;
+out.orders['switch: kept'] = await page.evaluate(() => window.__order);
 
 await open();
 const moved = { frame: 30 * FPS + 15, timecode: '00:00:30:15' };
 await page.evaluate((time) => { document.querySelector('video').currentTime = time; }, middle(moved.frame));
-await settled(moved.frame);
+await landed(moved.frame);
 await page.waitForTimeout(700);
 const stayed = await toStudio(moved.timecode);
 checks['switch: not read twice'] = stayed.tier === 'studio' && stayed.field === moved.timecode && Math.floor(stayed.time * FPS + 0.01) === moved.frame && stayed.paused;
 out['switch: not read twice'] = stayed;
+out.orders['switch: not read twice'] = await page.evaluate(() => window.__order);
 
 out.checks = checks;
 out.pass = Object.values(checks).every(Boolean);
