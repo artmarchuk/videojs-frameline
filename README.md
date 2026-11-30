@@ -613,6 +613,12 @@ In Viewer the video loads without `crossorigin`, so a file plays from a host tha
 
 The page fills the frame's width and fits its height (on a short frame the picture letterboxes). In Viewer an iframe at 16:9 fits the player exactly. For the whole Studio player at 16:9 give the iframe a height of about width × 9/16 plus the dock (117 px at 640 px wide and up, about 180 px below that), with `allow="fullscreen; clipboard-write"` so fullscreen and the copy-link button work. Copy link copies the embed page's own URL with the frame (see "Links to a frame").
 
+### Analytics
+
+The landing page (the site root) counts visits and which of the page's controls are used, with [Umami Cloud](https://umami.is). It sets no cookies and collects no personal data: an event is a fixed name such as `show-me` or `configure-open`, never text, a timecode or a link. The script loads after the player is ready, counts only on `frameline.artmarchuk.me`, respects Do Not Track, and is not on `/preview.html`, `/embed.html` or the workbench. The setup is one file, `apps/preview/src/page/analytics.ts`.
+
+The player and the npm package contain no tracking.
+
 ## Deploy
 
 ```sh
