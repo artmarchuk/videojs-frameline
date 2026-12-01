@@ -3,9 +3,21 @@
 Frameline follows [semantic versioning](https://semver.org) with the 0.x rule: a breaking change bumps the minor
 version and is listed here. Peer ranges cover only the versions that were tested.
 
+## Unreleased, after 0.1.0
+
+On `main` since `0f5f20a`, not in 0.1.0:
+
+- **The Viewer opens frame links:** a page opened with a frame link (`#t=<seconds>&tc=<timecode>`, the older
+  `#t=HH:MM:SS:FF`, or shorthand such as `#t=1m2s`) lands on that frame, paused, in the Viewer tier too, with the
+  same reader as Studio and no pro code loaded. A change of tier or layout keeps the playhead and the paused or
+  playing state instead of starting the video again at 0.
+- **Site only, not in the package:** the landing page counts visits and the use of its controls with Umami Cloud,
+  without cookies (README, "Analytics"). The skin and the package contain no tracking.
+
 ## 0.1.0 (unreleased)
 
-The first public release.
+The first public release. It will be published from `0f5f20a`, the commit live in production and fully checked on
+1 Dec 2026.
 
 - **What it is:** `FramelineSkin`, a skin for the Video.js v10 React player with two tiers: `viewer`, the clean player
   a creator's client or audience gets, and `studio`, the creator's monitor (ruler timeline with In and Out, frame

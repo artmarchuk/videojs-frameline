@@ -14,6 +14,12 @@ const skin = (i) => page.locator('.pro-skin').nth(i);
 const play = (i) => skin(i).locator('.media-play-button:not(.pro-center-play)');
 await page.evaluate(() => { document.querySelectorAll('video').forEach((v, i) => { v.pause(); v.currentTime = 10 + i * 10; }); });
 await page.waitForTimeout(800);
+// `I` sets In at the frame the timecode shows. On CI's runner (1 Dec 2026) the field was still behind the seek after
+// 800 ms, In landed on the old frame and the range stayed unset; wait until each field shows its new second.
+await page.waitForFunction(() => [...document.querySelectorAll('.pro-skin')].every((s, i) => {
+  const v = s.querySelector('video'); const tc = s.querySelector('[data-pro-timecode]')?.textContent.trim() ?? '';
+  return !v.seeking && tc.startsWith(`00:00:${10 + i * 10}:`);
+}), null, { timeout: 15000 });
 await play(0).focus(); await page.keyboard.press('i'); await page.waitForTimeout(400);
 out.inOnlyA = { a: await S(0), b: await S(1) };
 await page.keyboard.press('.'); await page.keyboard.press('.'); await page.waitForTimeout(600);
