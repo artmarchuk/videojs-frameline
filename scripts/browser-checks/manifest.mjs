@@ -99,6 +99,12 @@ export default [
     timeout: 300,
   },
   {
+    // The Viewer opens frame links, with no pro code, and a switch to Studio keeps the playhead.
+    name: 'viewer-link-open',
+    runs: [wide(`${VIEWER}&media=cosmicDawn`)],
+    timeout: 400,
+  },
+  {
     // The handle's methods called before the player is ready: 7 cases at 3 moments, a page load each.
     name: 'api-before-ready',
     runs: [wide(STUDIO)],
@@ -183,6 +189,8 @@ export default [
   { name: 'fullscreen-focus', runs: [named('studio', wide(STUDIO)), named('viewer', wide(VIEWER))] },
   { name: 'error-retry', runs: [named('studio', wide(`${STUDIO}&media=error`)), named('viewer', wide(`${VIEWER}&media=error`))] },
   { name: 'two-players', runs: [wide('/two-players.html')] },
+  // The landing page's analytics: the script after the player, nothing sent off production, no other page loads it.
+  { name: 'analytics', runs: [named('landing', wide('/?tier=studio'))] },
   {
     name: 'reduced-motion',
     runs: [STUDIO, VIEWER, '/'].map((path, index) => named(['studio', 'viewer', 'landing'][index], wide(path, { context: { reducedMotion: 'reduce' } }))),

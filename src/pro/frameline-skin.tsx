@@ -2,7 +2,8 @@
 
 'use client';
 
-import { lazy, Suspense, useCallback, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useContainer } from '@videojs/react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 
 import type { ProFallback } from '../video/pro-fallback';
 import { VideoSkin, type VideoSkinProps } from '../video/skin';
@@ -24,6 +25,7 @@ import type { FramelineFrameInfo, FramelineRange, FramelineMarker } from './stor
 import type { FramelineEffectiveGuides } from './view';
 import type { FramelineZoomLevel } from './zoom';
 import { DEFAULT_FPS, isValidFps } from './fps';
+import { useViewerLink } from './viewer-link';
 
 // The pro runtime (store, frame clock, the Studio layer) is a separate chunk. The Viewer tier never requests it.
 const loadRuntime = () => import('./runtime');
@@ -37,20 +39,18 @@ let runtimeFailed = false;
  */
 type ProState = 'ok' | 'failed' | 'retrying' | 'gone';
 
-/** What a successful retry puts back once the Studio bar is on screen: the player it came from and its playback. */
+/** The player a retry was chosen in: once the Studio bar is on screen, focus goes back into it. */
 interface RetryReturn {
   root: HTMLElement | null;
-  video: HTMLVideoElement | null;
+}
+
+/** The media element before the picture moved, and its playback. */
+interface Playback {
+  video: HTMLVideoElement;
   time: number;
   paused: boolean;
 }
 
-/**
- * Puts the playback position and the paused or playing state back on the player's media element after the switch
- * back to Studio. The bar changes from the overlay to the dock, so the picture moves into the dock's stage and React
- * mounts the media element anew: a new element starts at 0, paused. When the element is still the same one, nothing
- * changed and nothing is done.
- */
 /**
  * Focuses the settings button of the rebuilt bar. A host page can keep the bar hidden for a moment (the site's landing
  * page does while it stages its opening state), and a hidden button takes no focus, so this tries again each frame
@@ -68,7 +68,13 @@ function focusSettings(root: HTMLElement): void {
   attempt();
 }
 
-function restorePlayback(root: HTMLElement, before: RetryReturn): void {
+/**
+ * Puts the playback position and the paused or playing state back on the player's media element after the picture
+ * moved. When the bar changes between the overlay and the dock (a change of tier or layout, or Studio coming back
+ * after a retry) the picture moves into or out of the dock's stage, and React mounts the media element anew: a new
+ * element starts at 0, paused. When the element is still the same one, nothing changed and nothing is done.
+ */
+function restorePlayback(root: Element, before: Playback): void {
   const video = root.querySelector('video');
   if (!video || video === before.video) return;
   const apply = () => {
@@ -280,8 +286,7 @@ export function FramelineSkin({
     setProState('retrying');
     // The retry is chosen in this player's settings menu, so focus is inside the player.
     const root = document.activeElement?.closest<HTMLElement>('.media-skin') ?? null;
-    const video = root?.querySelector('video') ?? null;
-    returning.current = { root, video, time: video?.currentTime ?? 0, paused: video?.paused ?? true };
+    returning.current = { root };
     loadRuntime()
       .then((runtime) => runtime.preloadStudio(wantsStudio))
       .then(
@@ -306,8 +311,8 @@ export function FramelineSkin({
 
   /**
    * After a successful retry, once the Studio bar and its tools are on screen: focus goes to the settings button (the
-   * user was in that menu, whose button the rebuilt bar replaced), the playback position and state come back, and
-   * "Studio tools loaded." is announced in the same live region.
+   * user was in that menu, whose button the rebuilt bar replaced) and "Studio tools loaded." is announced in the same
+   * live region. The playback position and state came back when the picture moved (`restorePlayback`).
    */
   const onProReady = useCallback(() => {
     const before = returning.current;
@@ -317,7 +322,6 @@ export function FramelineSkin({
     if (!root) return;
     requestAnimationFrame(() => {
       focusSettings(root);
-      restorePlayback(root, before);
       setLoaded(true);
     });
   }, []);
@@ -339,6 +343,29 @@ export function FramelineSkin({
       return keys.length === Object.keys(current).length && keys.every((name) => current[name] === next[name]) ? current : next;
     });
   }, []);
+
+  // A frame link in the page URL is read once per player. Studio reads it itself; with no Studio feature on (the
+  // Viewer, or the fallback when the Studio code could not load) the Viewer does, with no pro code.
+  const linkRead = useRef(false);
+  useViewerLink({ enabled: !hasProFeatures(features), fps: safeFps, startTimecode, dropFrame, linkRead });
+
+  // A change of tier or layout keeps the playhead. The picture's place in the tree depends on the layout and on the
+  // zoom wrapper; when either changes the media element is mounted anew, so its playback is noted here, while the
+  // old element is still there, and put back once the new one is.
+  const container = useContainer() as Element | null;
+  const picture = `${safeLayout} ${features.zoom}`;
+  const lastPicture = useRef(picture);
+  const carried = useRef<Playback | null>(null);
+  if (lastPicture.current !== picture) {
+    lastPicture.current = picture;
+    const video = container?.querySelector('video');
+    carried.current = video ? { video, time: video.currentTime, paused: video.paused } : null;
+  }
+  useEffect(() => {
+    const before = carried.current;
+    carried.current = null;
+    if (before && container) restorePlayback(container, before);
+  }, [picture, container]);
 
   // The debug readout lives in the pro runtime, so it loads the runtime even over a plain Viewer.
   const pro = !down && (hasProFeatures(features) || wantsDebug);
@@ -387,6 +414,7 @@ export function FramelineSkin({
                 dropFrame={dropFrame}
                 markers={markers}
                 linkUrl={linkUrl}
+                linkRead={linkRead}
                 onCopyLink={onCopyLink}
                 onFrameGrab={onFrameGrab}
                 onZoomChange={onZoomChange}

@@ -15,6 +15,9 @@ import {
   linkFragment,
   JUMP_FRAMES,
   lastFrameOf,
+  LINK_SETTLE_MS,
+  linkDisagreement,
+  linkPlayVerdict,
   outsideRange,
   NO_EARLY_POSITION,
   playbackDecision,
@@ -73,6 +76,8 @@ export interface StudioOptions {
   linkUrl?: FramelineLinkUrl | undefined;
   onCopyLink?: ((info: FramelineCopyLinkInfo) => void) | undefined;
   onFrameGrab?: ((info: FramelineFrameGrabInfo) => void) | undefined;
+  /** Whether this player has read the page's frame link already, in either tier. Without it Studio keeps its own. */
+  linkRead?: { current: boolean } | undefined;
 }
 
 export interface StudioController {
@@ -128,13 +133,6 @@ export interface StudioController {
 const TARGET_FRESH_MS = 350;
 /** How long "previous cut" remembers the cut it just jumped to, so a second press moves on to the one before. */
 const CUT_FRESH_MS = 750;
-/**
- * A frame link holds its frame until this long after its seek has landed: a host that autoplays calls `play()` on
- * events that come just before or just after that (`loadedmetadata`, `canplay`).
- */
-const LINK_SETTLE_MS = 500;
-/** A `play` this soon after a press or a key is the user's, and no frame link overrides it. */
-const USER_PLAY_MS = 1000;
 /** Step announcements wait for the key repeat to stop, so a held key speaks once. */
 const STEP_ANNOUNCE_MS = 400;
 
@@ -223,12 +221,12 @@ export function useStudioController(options: StudioOptions): StudioController {
       early.current = NO_EARLY_POSITION;
     };
     const onPlay = () => {
-      const now = performance.now();
-      if (now - pressedAt.current < USER_PLAY_MS) {
+      const verdict = linkPlayVerdict(performance.now(), pressedAt.current, linkHeldUntil.current);
+      if (verdict === 'user') {
         userPlayed.current = true;
         linkHeldUntil.current = 0;
         release();
-      } else if (now < linkHeldUntil.current) {
+      } else if (verdict === 'pause') {
         video.pause();
       }
     };
@@ -387,8 +385,11 @@ export function useStudioController(options: StudioOptions): StudioController {
   }, [video, fps, store]);
 
   // Open on the frame named in the page URL (`#t=…&tc=…`), once, paused, also when the host autoplays. The pause is
-  // called on a paused video too: that is what cancels an autoplay that has not started yet.
-  const linkApplied = useRef(false);
+  // called on a paused video too: that is what cancels an autoplay that has not started yet. Once per player, not
+  // once per Studio: the skin hands over one flag (`linkRead`) that the Viewer sets too when it read the link, so a
+  // player that changes tier keeps its playhead.
+  const ownLinkRead = useRef(false);
+  const linkApplied = options.linkRead ?? ownLinkRead;
   const { startFrames, dropFrame } = options;
   useEffect(() => {
     if (!video || linkApplied.current) return;
@@ -402,10 +403,7 @@ export function useStudioController(options: StudioOptions): StudioController {
       // The link names the frame the page opens on: what the host asked for before the media was ready gives way.
       controller.sendEarlyPosition(true);
       if (link.disagreement !== null) {
-        warnOnce(
-          `The link's tc (${fields.tc}) names frame ${link.frame} and its t (${fields.t}) frame ${link.disagreement}. ` +
-            'Opening on the tc frame. Check the player\'s fps and startTimecode against the page that wrote the link.',
-        );
+        warnOnce(linkDisagreement(fields, link));
       }
       if (!userPlayed.current) {
         linkHeldUntil.current = Infinity;
@@ -421,7 +419,7 @@ export function useStudioController(options: StudioOptions): StudioController {
       video.removeEventListener('loadedmetadata', apply);
       video.removeEventListener('durationchange', apply);
     };
-  }, [video, fps, startFrames, dropFrame, controller]);
+  }, [video, fps, startFrames, dropFrame, controller, linkApplied]);
 
   // What the host's handle asked for before the media was ready (its handle exists from Studio's first render, one
   // render before the video element is known here) is sent once the duration is known. After the link effect, so a
